@@ -21,7 +21,23 @@ from lib import (
 MK_CONST = "message-key"
 CK_CONST = "chain-key"
 RK_INFO = "ratchet-root"
-
+# ===================== QUY ƯỚC CHUNG A - B =====================
+# Phần B:
+#   generate_certificate(username):
+#       self.my_keys = generate_eg()
+#       certificate = {"username": username, "public_key": self.my_keys["public"]}
+#   receive_certificate(certificate, signature):
+#       chữ ký được ký trên str(certificate)
+#       hợp lệ  -> self.certs[certificate["username"]] = certificate
+#       sai     -> raise ValueError("Tampering detected!")   (đúng từng chữ, test 6)
+#   _gov_encrypt(self, mk: bytes) -> dict:
+#       sinh cặp (r, g^r) mới bằng generate_eg()
+#       k = hmac_to_aes_key(compute_dh(r_private, self.gov_public_key), gov_encryption_data_str)
+#       iv_gov = gen_random_salt()
+#       c_gov  = encrypt_with_gcm(k, mk, iv_gov)
+#       return {"v_gov": g^r (public), "c_gov": c_gov, "iv_gov": iv_gov}
+# Phần A: send_message / receive_message và các hàm _kdf_*, _init_*
+# ===============================================================
 class MessengerClient:
     def __init__(self, cert_authority_public_key: bytes, gov_public_key: bytes):
         """
@@ -110,7 +126,7 @@ class MessengerClient:
         return plaintext
 
     def _kdf_ck(self, ck: bytes) -> tuple[bytes, bytes]:
-        """ Symmetric ratchetL: quay chain key 1 nac -> (ck',mk)"""
+        """ Symmetric ratchet: quay chain key 1 nac -> (ck',mk)"""
         mk = hmac_to_aes_key(ck, MK_CONST)
         ck_new = hmac_to_hmac_key(ck, CK_CONST)
         return ck_new, mk
@@ -119,3 +135,19 @@ class MessengerClient:
         """ Dh ratchet: trong root key voi bi mat DH -> (rk moi, ck moi)"""
         rk_new, ck_new = hkdf(dh_out, rk, RK_INFO)
         return rk_new, ck_new
+
+    def _init_as_sender(self, name: str) -> None:
+        """RatchetInitAlice: người gửi tin đầu tiên."""
+        their_pub = self.certs[name]["public_key"]
+        rk0 = compute_dh(self.my_keys["private"], their_pub)          # SK
+        dhs = generate_eg()                                           # cặp khóa ratchet mới
+        rk, cks = self._kdf_rk(rk0, compute_dh(dhs["private"], their_pub))
+        self.conns[name] = {"DHs": dhs, "DHr": their_pub, "RK": rk,
+                            "CKs": cks, "CKr": None, "Ns": 0, "Nr": 0}
+
+    def _init_as_receiver(self, name: str) -> None:
+        """RatchetInitBob: người nhận tin đầu tiên."""
+        their_pub = self.certs[name]["public_key"]
+        rk0 = compute_dh(self.my_keys["private"], their_pub)          # SK
+        self.conns[name] = {"DHs": self.my_keys, "DHr": None, "RK": rk0,
+                            "CKs": None, "CKr": None, "Ns": 0, "Nr": 0}
