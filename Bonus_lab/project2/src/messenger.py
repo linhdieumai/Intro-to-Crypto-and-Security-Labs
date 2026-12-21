@@ -18,6 +18,9 @@ from lib import (
     decrypt_with_gcm,
     gov_encryption_data_str
 )
+MK_CONST = "message-key"
+CK_CONST = "chain-key"
+RK_INFO = "ratchet-root"
 
 class MessengerClient:
     def __init__(self, cert_authority_public_key: bytes, gov_public_key: bytes):
@@ -31,6 +34,15 @@ class MessengerClient:
         self.ca_public_key = cert_authority_public_key
         self.gov_public_key = gov_public_key
         self.conns = {}  # data for each active connection
+        # self.conns[name] = {
+        #     "DHs": dict từ generate_eg() -> cặp khóa ratchet của mình
+        #     "DHr": bytes -> khóa công khai ratchet mới nhất của đối phương
+        #     "RK":  bytes -> root key
+        #     "CKs": bytes -> chain key gửi   (None nếu chưa có)
+        #     "CKr": bytes -> chain key nhận  (None nếu chưa có)
+        #     "Ns":  int   -> số tin đã gửi trong chain hiện tại
+        #     "Nr":  int   -> số tin đã nhận trong chain hiện tại
+        # }
         self.certs = {}  # certificates of other users
 
 
@@ -96,3 +108,14 @@ class MessengerClient:
         header, ciphertext = message
         plaintext = ""
         return plaintext
+
+    def _kdf_ck(self, ck: bytes) -> tuple[bytes, bytes]:
+        """ Symmetric ratchetL: quay chain key 1 nac -> (ck',mk)"""
+        mk = hmac_to_aes_key(ck, MK_CONST)
+        ck_new = hmac_to_hmac_key(ck, CK_CONST)
+        return ck_new, mk
+
+    def _kdf_rk(self, rk: bytes, dh_out: bytes) -> tuple[bytes, bytes]:
+        """ Dh ratchet: trong root key voi bi mat DH -> (rk moi, ck moi)"""
+        rk_new, ck_new = hkdf(dh_out, rk, RK_INFO)
+        return rk_new, ck_new
