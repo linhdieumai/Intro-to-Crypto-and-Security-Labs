@@ -116,9 +116,28 @@ class MessengerClient:
         Returns:
             (header, ciphertext): tuple(dict, tuple(bytes, bytes))
         """
-        raise NotImplementedError("not implemented!")
-        header = {}
-        ciphertext = ""
+        # 0. Chưa có phiên thì khởi tạo, mình là người gửi đầu
+        if name not in self.conns:
+            self._init_as_sender(name)
+        st = self.conns[name]
+
+        # 1. Quay máy gửi một nấc -> mk cho tin này
+        st["CKs"], mk = self._kdf_ck(st["CKs"])
+
+        # 2. Tạo header đầy đủ (kể cả phần cho chính phủ) TRƯỚC khi mã hóa
+        iv = gen_random_salt()
+        header = {
+            "dh_pub": st["DHs"]["public"],   # khóa công khai ratchet hiện tại
+            "n": st["Ns"],                   # số thứ tự tin trong chain
+            "receiver_iv": iv,
+        }
+        header.update(self._gov_encrypt(mk))  # thêm v_gov, c_gov, iv_gov
+
+        # 3. Tăng bộ đếm
+        st["Ns"] += 1
+
+        # 4. Mã hóa, header làm AD
+        ciphertext = encrypt_with_gcm(mk, plaintext, iv, str(header))
         return header, ciphertext
 
 
@@ -133,9 +152,32 @@ class MessengerClient:
         Returns:
             plaintext: str
         """
-        raise NotImplementedError("not implemented!")
         header, ciphertext = message
-        plaintext = ""
+
+        # 0. Chưa có phiên thì khởi tạo, mình là người nhận đầu
+        is_new = name not in self.conns
+        if is_new:
+            self._init_as_receiver(name)
+        st = dict(self.conns[name])          # làm trên bản sao, giải mã thành công mới lưu
+
+        # 1. Thấy khóa công khai ratchet mới -> đối phương đã đổi lượt -> DH ratchet
+        if header["dh_pub"] != st["DHr"]:
+            self._dh_ratchet(st, header["dh_pub"])
+
+        # 2. Quay máy nhận một nấc -> mk của tin này
+        st["CKr"], mk = self._kdf_ck(st["CKr"])
+
+        # 3. Giải mã, header làm AD (bị sửa / phát lại -> raise)
+        try:
+            plaintext = decrypt_with_gcm(mk, ciphertext, header["receiver_iv"], str(header))
+        except Exception:
+            if is_new:
+                del self.conns[name]
+            raise
+
+        # 4. Thành công -> lưu state mới (khóa cũ bị ghi đè)
+        st["Nr"] += 1
+        self.conns[name] = st
         return plaintext
 
     def _kdf_ck(self, ck: bytes) -> tuple[bytes, bytes]:
