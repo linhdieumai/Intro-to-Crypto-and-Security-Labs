@@ -60,6 +60,7 @@ class MessengerClient:
         #     "Nr":  int   -> số tin đã nhận trong chain hiện tại
         # }
         self.certs = {}  # certificates of other users
+        self.my_keys = None
 
 
     def generate_certificate(self, username: str) -> dict:
@@ -73,8 +74,8 @@ class MessengerClient:
         Returns:
             certificate: dict
         """
-        raise NotImplementedError("not implemented!")
-        certificate = {}
+        self.my_keys = generate_eg()
+        certificate = {"username": username, "public_key": self.my_keys["public"]}
         return certificate
 
 
@@ -89,7 +90,19 @@ class MessengerClient:
         Returns:
             None
         """
-        raise NotImplementedError("not implemented!")
+        if not verify_with_ecdsa(self.ca_public_key, str(certificate), signature):
+            raise ValueError("Tampering detected!")
+        if not isinstance(certificate, dict) or "username" not in certificate or "public_key" not in certificate:
+            raise ValueError("Invalid certificate format.")
+        self.certs[certificate["username"]] = certificate
+
+    def _gov_encrypt(self, mk: bytes) -> dict:
+        gov_dh = generate_eg()
+        shared_secret = compute_dh(gov_dh["private"], self.gov_public_key)
+        gov_key = hmac_to_aes_key(shared_secret, gov_encryption_data_str)
+        iv_gov = gen_random_salt()
+        c_gov = encrypt_with_gcm(gov_key, mk, iv_gov)
+        return {"v_gov": gov_dh["public"], "c_gov": c_gov, "iv_gov": iv_gov}
 
 
     def send_message(self, name: str, plaintext: str) -> tuple[dict, tuple[bytes, bytes]]:
