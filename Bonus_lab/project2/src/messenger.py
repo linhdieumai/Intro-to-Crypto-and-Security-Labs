@@ -206,3 +206,15 @@ class MessengerClient:
         rk0 = compute_dh(self.my_keys["private"], their_pub)          # SK
         self.conns[name] = {"DHs": self.my_keys, "DHr": None, "RK": rk0,
                             "CKs": None, "CKr": None, "Ns": 0, "Nr": 0}
+
+
+    def _dh_ratchet(self, st: dict, their_pub: bytes) -> None:
+        """DH ratchet: trộn 2 lần khi nhận khóa công khai ratchet mới của đối phương."""
+        st["DHr"] = their_pub
+        # Lần 1: khóa cũ của mình -> máy NHẬN (khớp máy gửi của đối phương)
+        st["RK"], st["CKr"] = self._kdf_rk(st["RK"], compute_dh(st["DHs"]["private"], their_pub))
+        # Lần 2: bốc khóa mới của mình -> máy GỬI
+        st["DHs"] = generate_eg()
+        st["RK"], st["CKs"] = self._kdf_rk(st["RK"], compute_dh(st["DHs"]["private"], their_pub))
+        st["Ns"] = 0
+        st["Nr"] = 0
